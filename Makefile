@@ -1,0 +1,55 @@
+# Laravel Fortran - zero-dependency HTTP framework build.
+#
+# Default toolchain targets LLVM flang-new + clang (e.g. Termux/Android).
+# Override for GNU: make FC=gfortran CC=gcc
+
+FC ?= flang-new
+CC ?= clang
+FFLAGS ?= -O2
+CFLAGS ?= -O2
+
+BUILD := build
+BIN := $(BUILD)/laravel-fortran
+
+C_OBJS := $(BUILD)/net_shim.o
+F_OBJS := $(BUILD)/c_sockets.o $(BUILD)/http_types.o $(BUILD)/http_parser.o \
+          $(BUILD)/router.o $(BUILD)/response.o $(BUILD)/laravel_fortran.o
+APP_OBJS := $(BUILD)/main.o
+
+# gfortran uses -J, flang-new understands both; -J is accepted by both.
+MODFLAG := -J $(BUILD)
+
+.PHONY: all clean run
+
+all: $(BIN)
+
+$(BIN): $(C_OBJS) $(F_OBJS) $(APP_OBJS) | $(BUILD)
+	$(FC) $(FFLAGS) -o $@ $(C_OBJS) $(F_OBJS) $(APP_OBJS)
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/%.o: src/%.c | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/%.o: src/%.f90 | $(BUILD)
+	$(FC) $(FFLAGS) $(MODFLAG) -c $< -o $@
+
+$(BUILD)/%.o: app/%.f90 | $(BUILD)
+	$(FC) $(FFLAGS) $(MODFLAG) -c $< -o $@
+
+# Explicit .mod dependency order:
+# net_shim.o -> c_sockets.o -> http_types.o -> http_parser.o -> router.o
+# -> response.o -> laravel_fortran.o -> main.o
+$(BUILD)/http_parser.o: $(BUILD)/http_types.o
+$(BUILD)/router.o: $(BUILD)/http_types.o
+$(BUILD)/response.o: $(BUILD)/http_types.o
+$(BUILD)/laravel_fortran.o: $(BUILD)/c_sockets.o $(BUILD)/http_types.o \
+                           $(BUILD)/http_parser.o $(BUILD)/router.o $(BUILD)/response.o
+$(BUILD)/main.o: $(BUILD)/laravel_fortran.o
+
+run: $(BIN)
+	./$(BIN) 8080
+
+clean:
+	rm -rf $(BUILD)
