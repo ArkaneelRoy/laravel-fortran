@@ -2,11 +2,27 @@
 #
 # Default toolchain targets LLVM flang-new + clang (e.g. Termux/Android).
 # Override for GNU: make FC=gfortran CC=gcc
+#
+# NOTE: GNU make predefines FC (f77), CC (cc), FFLAGS and CFLAGS as built-in
+# defaults, so "?=" would never fire. We detect that case via $(origin ...)
+# and fall back: flang-new -> gfortran, clang -> gcc.
 
-FC ?= flang-new
-CC ?= clang
-FFLAGS ?= -O2
-CFLAGS ?= -O2
+ifneq (,$(filter undefined default,$(origin FC)))
+FC := $(shell command -v flang-new >/dev/null 2>&1 && echo flang-new || \
+              { command -v gfortran >/dev/null 2>&1 && echo gfortran; } || \
+              echo flang-new)
+endif
+ifneq (,$(filter undefined default,$(origin CC)))
+CC := $(shell command -v clang >/dev/null 2>&1 && echo clang || \
+             { command -v gcc >/dev/null 2>&1 && echo gcc; } || \
+             echo clang)
+endif
+ifneq (,$(filter undefined default,$(origin FFLAGS)))
+FFLAGS := -O2
+endif
+ifneq (,$(filter undefined default,$(origin CFLAGS)))
+CFLAGS := -O2
+endif
 
 BUILD := build
 BIN := $(BUILD)/laravel-fortran

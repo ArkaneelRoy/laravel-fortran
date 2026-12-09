@@ -245,6 +245,12 @@ You need `make` and a Fortran compiler. You do not need Docker, Composer, npm, o
 
 To stop the server, press `Ctrl+C`. The process has no state, no connections pool, and no feelings. After changing a `.f90` file, run `make` again. You don't need to restart the ecosystem; there isn't one.
 
+> [!TIP]
+> If `make` complains about a missing compiler, it has already tried the whole
+> ladder for you: `flang-new` → `gfortran`, and `clang` → `gcc`. Install one of
+> them (`pkg install flang` on Termux, `apt install gfortran` on Debian/Ubuntu)
+> or pin the toolchain explicitly: `make FC=gfortran CC=gcc`.
+
 ### How it works
 
 The C shim owns the sockets (because `sockaddr_in` struct padding is where joy goes to die); Fortran owns everything else. One process, one accept loop, one thread of execution — a request is not a coroutine, a promise, or a microservice. It is a buffer, and it is parsed by lunchtime.
