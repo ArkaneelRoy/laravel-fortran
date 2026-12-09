@@ -5,12 +5,18 @@ module laravel_fortran
                           LF_MAX_HEADER
     use http_parser, only: parse_request, header_lookup
     use http_response, only: res_text, res_json, res_html, res_not_found, to_http
-    use router, only: route_handler, route_table, Route
+    use middleware, only: MW_BEFORE, MW_AFTER, middleware_fn, mw_node, &
+                          use_middleware, run_global_middleware, &
+                          logger_middleware, rate_limit_middleware
+    use router, only: route_handler, route_table, Route, find_route, &
+                      run_route_middleware, invoke_route_handler
     implicit none
     private
 
     public :: request, response, route_handler, route_table, Route
     public :: res_text, res_json, res_html, res_not_found
+    public :: MW_BEFORE, MW_AFTER, middleware_fn, use_middleware
+    public :: logger_middleware, rate_limit_middleware
     public :: serve
 
 contains
@@ -47,16 +53,33 @@ contains
         character(len=LF_MAX_HTTP) :: wire
         type(request) :: req
         type(response) :: res
-        integer :: received, wire_len
-        logical :: parsed, matched
+        integer :: received, wire_len, route_idx
+        logical :: parsed, short_circuit, ignored
 
         call read_request(client_fd, raw, received)
         if (received <= 0) return
 
         call parse_request(raw(1:received), req, parsed)
-        matched = .false.
-        if (parsed) matched = Route%dispatch(req, res)
-        if (.not. matched) res = res_not_found()
+        if (.not. parsed) then
+            res = res_not_found()
+        else
+            short_circuit = run_global_middleware(MW_BEFORE, req, res)
+            if (.not. short_circuit) then
+                route_idx = find_route(req)
+                if (route_idx > 0) then
+                    short_circuit = run_route_middleware(route_idx, MW_BEFORE, &
+                                                         req, res)
+                    if (.not. short_circuit) then
+                        call invoke_route_handler(route_idx, req, res)
+                        ignored = run_route_middleware(route_idx, MW_AFTER, &
+                                                       req, res)
+                    end if
+                else
+                    res = res_not_found()
+                end if
+                ignored = run_global_middleware(MW_AFTER, req, res)
+            end if
+        end if
 
         call to_http(res, wire, wire_len)
         if (lf_send(client_fd, wire, int(wire_len, c_long)) < 0_c_long) return

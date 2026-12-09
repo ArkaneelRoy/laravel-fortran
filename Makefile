@@ -25,22 +25,22 @@ CFLAGS := -O2
 endif
 
 BUILD := build
-BIN := $(BUILD)/laravel-fortran
 
 C_OBJS := $(BUILD)/net_shim.o
 F_OBJS := $(BUILD)/c_sockets.o $(BUILD)/http_types.o $(BUILD)/http_parser.o \
-          $(BUILD)/router.o $(BUILD)/response.o $(BUILD)/laravel_fortran.o
-APP_OBJS := $(BUILD)/main.o
+          $(BUILD)/middleware.o $(BUILD)/router.o $(BUILD)/response.o \
+          $(BUILD)/eloquent.o $(BUILD)/laravel_fortran.o
+FRAMEWORK := $(C_OBJS) $(F_OBJS)
+
+SERVER_OBJS := $(BUILD)/routes.o $(BUILD)/main.o
+ARTISAN_OBJS := $(BUILD)/routes.o $(BUILD)/artisan.o
 
 # gfortran uses -J, flang-new understands both; -J is accepted by both.
 MODFLAG := -J $(BUILD)
 
 .PHONY: all clean run
 
-all: $(BIN)
-
-$(BIN): $(C_OBJS) $(F_OBJS) $(APP_OBJS) | $(BUILD)
-	$(FC) $(FFLAGS) -o $@ $(C_OBJS) $(F_OBJS) $(APP_OBJS)
+all: $(BUILD)/laravel-fortran $(BUILD)/artisan
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -54,18 +54,29 @@ $(BUILD)/%.o: src/%.f90 | $(BUILD)
 $(BUILD)/%.o: app/%.f90 | $(BUILD)
 	$(FC) $(FFLAGS) $(MODFLAG) -c $< -o $@
 
+$(BUILD)/laravel-fortran: $(FRAMEWORK) $(SERVER_OBJS)
+	$(FC) $(FFLAGS) -o $@ $^
+
+$(BUILD)/artisan: $(FRAMEWORK) $(ARTISAN_OBJS)
+	$(FC) $(FFLAGS) -o $@ $^
+
 # Explicit .mod dependency order:
-# net_shim.o -> c_sockets.o -> http_types.o -> http_parser.o -> router.o
-# -> response.o -> laravel_fortran.o -> main.o
+# net_shim.o -> c_sockets.o -> http_types.o -> http_parser.o -> middleware.o
+# -> router.o -> response.o -> eloquent.o -> laravel_fortran.o
+# -> routes.o -> main.o / artisan.o
 $(BUILD)/http_parser.o: $(BUILD)/http_types.o
-$(BUILD)/router.o: $(BUILD)/http_types.o
+$(BUILD)/middleware.o: $(BUILD)/http_types.o
+$(BUILD)/router.o: $(BUILD)/http_types.o $(BUILD)/middleware.o
 $(BUILD)/response.o: $(BUILD)/http_types.o
 $(BUILD)/laravel_fortran.o: $(BUILD)/c_sockets.o $(BUILD)/http_types.o \
-                           $(BUILD)/http_parser.o $(BUILD)/router.o $(BUILD)/response.o
-$(BUILD)/main.o: $(BUILD)/laravel_fortran.o
+                           $(BUILD)/http_parser.o $(BUILD)/middleware.o \
+                           $(BUILD)/router.o $(BUILD)/response.o
+$(BUILD)/routes.o: $(BUILD)/laravel_fortran.o $(BUILD)/eloquent.o
+$(BUILD)/main.o: $(BUILD)/routes.o
+$(BUILD)/artisan.o: $(BUILD)/routes.o
 
-run: $(BIN)
-	./$(BIN) 8080
+run: $(BUILD)/artisan
+	./$(BUILD)/artisan serve 8080
 
 clean:
 	rm -rf $(BUILD)

@@ -89,12 +89,16 @@ We solved this the enterprise way — with **HTTP parsing in fixed buffers, manu
 Laravel Fortran aims to deliver the familiar Laravel experience:
 
 - 🛣️ **Expressive routing** — `call Route%get('/path', handler)`, declared where `implicit none` lives
+- 📂 **Dynamic route parameters** — `/api/users/{id}` captures into `req%param('id')`; no regex was harmed
+- 🧵 **Middleware pipeline** — global and per-route, `BEFORE`/`AFTER` phases, short-circuits with an early `Response` when your load score exceeds the matrix norm
+- 🗄️ **Eloquent ORM** — flat-file driver backed by native direct-access binary records. IBM DB2 driver: with an agent
 - 🧩 **Dependency injection** — via `CALL`-by-reference dummies, the original service container
 - 📦 **Zero-downtime deployment** — the accept loop has never returned and never will
-- 🔐 **Authentication** — bring your own; we provide the 404
+- 🔐 **Authentication** — bring your own; we provide the 404 and, now, the 429
 - 🤖 **AI-powered development workflows** — the only way anyone will write this
 - 🧮 **First-class numerical compute** — `/api/eigen` ships with a matrix–vector product, column-major, in-process
-- 🕰️ **Backward compatibility** — with technology older than most package managers
+- 🕰️ **Artisan console** — `serve`, `route:list`, `make:controller`, `db:seed`, all in one binary
+- 🕗️ **Backward compatibility** — with technology older than most package managers
 - 🚫 **No service container** — `COMMON` was a mistake and we have learned
 
 ## A taste of Laravel Fortran
@@ -102,25 +106,49 @@ Laravel Fortran aims to deliver the familiar Laravel experience:
 ### Routing
 
 ```fortran
-!> app/main.f90
-program laravel_fortran_app
-    use laravel_fortran, only: request, response, route_handler, Route, serve, &
-                               res_text, res_json, res_html
+!> app/routes.f90
+subroutine register_routes()
+    use laravel_fortran
     implicit none
 
-    call Route%get('/', home_handler)
-    call Route%get('/api/health', health_handler)
-    call Route%get('/api/eigen', eigen_handler)
-    call serve(8080)
-end program
+    call Route%get('/', welcome_handler, 'WELCOME-HANDLER')
+    call Route%get('/api/users', users_index_handler, 'USER-CONTROLLER@INDEX')
+    call Route%get('/api/users/{id}', users_show_handler, 'USER-CONTROLLER@SHOW')
+    call Route%post('/api/users', users_store_handler, 'USER-CONTROLLER@STORE')
+    call Route%get('/api/eigen', eigen_handler, 'EIGEN-HANDLER')
+
+    call Route%middleware(rate_limit_middleware, 'RATE-LIMIT')  ! per-route
+    call use_middleware(logger_middleware, 'LOGGER')            ! global
+    call use_middleware(rate_limit_middleware, 'RATE-LIMIT')    ! global
+end subroutine
 ```
 
-Route middleware is fluent, if you squint:
+`{id}` is a dynamic route parameter. It is captured by a segment matcher written in portable Fortran, which is why it compiles identically on Termux and on a Cray.
+
+### Middleware
+
+Every middleware gets called twice: once `BEFORE` the controller and once `AFTER`. It's an onion, built from a linked list of `procedure(middleware_fn), pointer` nodes — because arrays of procedure pointers are not in the standard, and neither is our patience.
 
 ```fortran
-    ! it is not. this is the entire middleware story:
-    call lf_close(client_fd)
+subroutine logger_middleware(req, res, phase, short_circuit)
+    type(request), intent(inout) :: req
+    type(response), intent(inout) :: res
+    integer, intent(in) :: phase
+    logical, intent(out) :: short_circuit
+
+    short_circuit = .false.
+    if (phase == MW_BEFORE) then
+        call system_clock(logger_start)          ! start the stopwatch
+    else
+        ! prints: [GET] /api/users -> 200 (1 ms)
+        print '(a)', '[' // trim(req%method) // '] ' // trim(req%path) // ...
+    end if
+end subroutine
 ```
+
+Built in: `logger_middleware` (above) and `rate_limit_middleware` — a scientific rate limiter that decays a load score with `exp(-dt/tau)`, bumps it by `norm2(matmul(A, w))` on every request, and answers `429 Too Many Requests` with the live load score in the body. Laravel uses Redis. We use linear algebra. The threshold is 100. The matrix is the load balancer.
+
+Set `short_circuit = .true.` in the `BEFORE` phase to stop the pipeline cold. The `AFTER` phase still runs, so the logger logs your rejections. Accountability.
 
 ### Request & response
 
@@ -129,18 +157,27 @@ The request is a derived type, and the derived type is the request:
 ```fortran
     type :: request
         character(len=8) :: method            ! 'GET'. sometimes 'POST'. never 'PATCH'.
-        character(len=512) :: path            ! no route parameters. regex is for 2018.
-        character(len=512) :: query           ! everything after '?', untrusted and unloved
+        character(len=512) :: path            ! {id} placeholders resolved per request
+        character(len=512) :: query_string    ! everything after '?', untrusted and unloved
+        character(len=512) :: param_names(8)  ! dynamic route parameters, fixed width
+        character(len=512) :: param_values(8)
+        integer :: param_count
         character(len=256) :: header_names(16)
         character(len=256) :: header_values(16)
         integer :: header_count
-        character(len=16384) :: body
+        character(len=16384) :: body          ! filled via Content-Length, like it's 1991
     end type
 ```
 
 ```fortran
-    ! return response()->json($data)
-    res = res_json('{"status":"ok","compiler":"fortran"}')
+    ! $request->route('id')
+    id_text = req%param('id')
+
+    ! $request->query('filter')
+    filter_text = req%query('filter')
+
+    ! return response()->json($data, 201)
+    res = res_json('{"created":true,"id":4}', 201)
 ```
 
 Buffer overflows are a `character(len=)` away, but we guard every bound, because 1957 taught us about `COMMON` overruns before it taught us about `COMMON` blocks.
@@ -166,22 +203,70 @@ That is a genuine matrix–vector product served over HTTP. Laravel needs Larave
 
 | You did                          | You get                                   |
 | -------------------------------- | ----------------------------------------- |
-| `GET /users/abc`                 | `404` (there is no `/users/{id}`; routes are exact-match, like COBOL batch windows) |
+| `GET /api/users/999`             | `404` — the segment matcher matched, the database did not |
+| `GET /api/users/abc`             | `400` — `{id}` is declared `integer`. The 1950s were strict and so are we |
+| Send 60 requests very fast       | `429` with a live `load_score` from a decaying exponential and a matrix norm |
+| `POST /api/users` without a name | `400` — validation, artisanal, hand-forged from `index()` |
 | Route a missing handler          | Not possible — procedure pointers are checked at compile time. We apologize for the safety. |
 | Send a 17 KB request body        | Silently truncated at 16 KB. Sixty years of fixed-format records teach you consistency. |
 | Forget `implicit none`           | The compiler forgives you. We never will. |
 
-### Cobtisan
+### Artisan
 
-Cobtisan is a shell script, so ours is called `make`:
+Laravel has an artisan. Ours is a Fortran program built by `make`, which is the closest thing to `composer` that links in five seconds:
 
 ```bash
-make                # ./cobtisan serve, but it compiles first. radical.
-make run            # serves on port 8080
-make clean          # rm -rf build/. no node_modules. there was never any node_modules.
-make FC=gfortran CC=gcc   # database-driven configuration, where the database is your shell
-./build/laravel-fortran 3000   # artisan serve --port=3000, minus the artisan
+./build/artisan serve              # start the server on 8080
+./build/artisan serve 3000         # start it somewhere else
+./build/artisan route:list         # ASCII box table of every route
+./build/artisan make:controller Invoice   # scaffold app/controllers/invoice_controller.f90
+./build/artisan db:seed            # John Backus, Grace Hopper, Ada Lovelace, fresh database
 ```
+
+`route:list` output, real, unretouched:
+
+```
++----------+------------------------------------------+------------------------------+
+| METHOD   | PATH                                     | HANDLER                      |
++----------+------------------------------------------+------------------------------+
+| GET      | /                                        | WELCOME-HANDLER              |
+| GET      | /api/users                               | USER-CONTROLLER@INDEX        |
+| GET      | /api/users/{id}                          | USER-CONTROLLER@SHOW         |
+| POST     | /api/users                               | USER-CONTROLLER@STORE        |
+| GET      | /api/eigen                               | EIGEN-HANDLER                |
++----------+------------------------------------------+------------------------------+
+  5 routes registered
+```
+
+`db:seed` wipes `storage/database.dat` and writes three pioneers of computing the only way we know how: direct-access unformatted records.
+
+### Eloquent ORM
+
+Zero dependencies, zero drivers, zero ORMs pretending not to be SQL. The database is `storage/database.dat`, a flat file of fixed-length binary records written with `open(..., access='direct', form='unformatted', recl=214)`. The schema is the `recl`, and the `recl` is the schema:
+
+| Field        | Type          | Bytes |
+| ------------ | ------------- | ----- |
+| `id`         | `integer`     | 4     |
+| `active`     | `integer` 0/1 | 4     |
+| `name`       | `char(60)`    | 60    |
+| `email`      | `char(120)`   | 120   |
+| `created_at` | `char(26)`    | 26    |
+
+```fortran
+!> all active users, as JSON
+print '(a)', User_all()                    ! [{"id":1,"name":"John Backus",...}, ...]
+
+!> find one (found=.false. means 404, artisanally)
+call User_find(1, json, found)
+
+!> append with auto-increment; returns the new id (or -1 on failure)
+new_id = User_create('Alan Turing', 'alan@bletchley.uk')
+
+!> soft-delete: rewrites the record in place with active=0. no data was harmed
+ok = User_delete(2)
+```
+
+There is no query builder. There is no migration. There is a `do` loop that scans records until `iostat` says otherwise, and it has never once deadlocked, because there is nothing to deadlock against. This is the most robust database ever shipped, precisely because it cannot hold a lock it does not have.
 
 ## Getting started
 
@@ -191,7 +276,7 @@ make FC=gfortran CC=gcc   # database-driven configuration, where the database is
 | -------------------- | ---------------------------------------------------- |
 | Compiler             | LLVM `flang-new` (Termux on aarch64 Android included) or `gfortran` |
 | Linker               | `clang` or `gcc` — for one (1) C file                |
-| Database             | None. Your data is a `character(len=16384)`.         |
+| Database             | Flat file. Direct-access unformatted records in `storage/database.dat` |
 | Package manager      | None. This is the entire value proposition.          |
 | Operating system     | Linux, Android/Termux, "whatever has POSIX sockets"  |
 | Container            | The binary is the container                          |
@@ -214,33 +299,45 @@ You need `make` and a Fortran compiler. You do not need Docker, Composer, npm, o
    make                # flang-new + clang (Termux default)
    # or
    make FC=gfortran CC=gcc
-   ./build/laravel-fortran            # serves on port 8080
-   ./build/laravel-fortran 3000       # custom port
    ```
 
-   The first build takes about five seconds. The second build also takes about five seconds. We do not do incremental marketing.
+   The first build takes about five seconds. The second build also takes about five seconds. We do not do incremental marketing. You get two binaries: `build/laravel-fortran` and `build/artisan`.
 
-3. Test that everything works:
+3. Seed the database and start the server:
 
    ```bash
-   curl http://localhost:8080/api/health
-   # {"status":"ok","compiler":"fortran"}
+   ./build/artisan db:seed
+   ./build/artisan serve             # port 8080; ./build/artisan serve 3000 for custom
    ```
 
-4. Check the compute route:
+4. Test that everything works:
+
+   ```bash
+   curl http://localhost:8080/api/users
+   # [{"id":1,"name":"John Backus","email":"john.backus@ibm.com","created_at":"..."},
+   #  {"id":2,"name":"Grace Hopper","email":"grace.hopper@navy.mil","created_at":"..."},
+   #  {"id":3,"name":"Ada Lovelace","email":"ada.lovelace@maths.ox.ac.uk","created_at":"..."}]
+
+   curl http://localhost:8080/api/users/1
+   # {"id":1,"name":"John Backus","email":"john.backus@ibm.com","created_at":"..."}
+
+   curl -X POST http://localhost:8080/api/users \
+        -H 'Content-Type: application/json' \
+        -d '{"name":"Alan Turing","email":"alan@bletchley.uk"}'
+   # HTTP/1.1 201 Created
+   # {"id":4,"name":"Alan Turing","email":"alan@bletchley.uk","created_at":"..."}
+
+   curl -i http://localhost:8080/api/users/999
+   # HTTP/1.1 404 Not Found
+   # {"error":"user not found","id":"999"}
+   ```
+
+5. Check the compute route:
 
    ```bash
    curl http://localhost:8080/api/eigen
    # {"matrix":[[1.0,2.0,3.0],[4.0,5.0,6.0],[7.0,8.0,10.0]],
    #  "vector":[0.5,1.5,2.5],"result":[11.0,24.5,40.5]}
-   ```
-
-5. Confirm the error handling:
-
-   ```bash
-   curl -i http://localhost:8080/nope
-   # HTTP/1.1 404 Not Found
-   # {"error":"not found"}
    ```
 
 To stop the server, press `Ctrl+C`. The process has no state, no connections pool, and no feelings. After changing a `.f90` file, run `make` again. You don't need to restart the ecosystem; there isn't one.
@@ -281,14 +378,21 @@ my-app/
 ├── src/
 │   ├── net_shim.c             # ~70 lines of POSIX, so Fortran never sees sockaddr_in
 │   ├── c_sockets.f90          # iso_c_binding interfaces to the shim
-│   ├── http_types.f90         # Request / Response derived types
+│   ├── http_types.f90         # Request / Response types + req%param / req%query
 │   ├── http_parser.f90        # HTTP/1.1 request buffer -> Request type
+│   ├── middleware.f90         # logger + rate limiter, BEFORE/AFTER pipeline
+│   ├── router.f90             # Route: %get / %post, {param} matching, per-route middleware
 │   ├── response.f90           # res_text / res_json / res_html / res_not_found
-│   ├── router.f90             # Route: %get / %post / %put / %delete / %dispatch
+│   ├── eloquent.f90           # User_all / User_find / User_create / User_delete
 │   └── laravel_fortran.f90    # top-level re-exports + serve(port) accept loop
 ├── app/
-│   └── main.f90               # your app: /, /api/health, /api/eigen
-└── build/                     # one binary. that's the whole artifact.
+│   ├── routes.f90             # route table + handlers: /, /api/users, /api/eigen
+│   ├── main.f90               # thin entry point: register_routes() + serve(port)
+│   ├── artisan.f90            # serve / route:list / make:controller / db:seed
+│   └── controllers/           # generated by make:controller (gitignored)
+├── storage/
+│   └── database.dat           # direct-access binary records (gitignored, obviously)
+└── build/                     # two binaries. that's the whole artifact.
 ```
 
 Every module is free-form F2003/2008, starts with `implicit none`, uses `iso_c_binding` for C interop, and stays under 400 lines — including the parser, which other frameworks call "a dependency."
@@ -305,8 +409,8 @@ Our preliminary benchmarks demonstrate promising results when running on **dedic
 
 We have not published formal benchmark tables, because our AI agents are still generating the disclaimer. What we can report honestly:
 
-- **Zero runtime dependencies.** The binary links libc and your sense of adventure.
-- **One process for all requests.** No per-request process spawning, no container-in-container, no artisan.
+- **Zero runtime dependencies.** The binaries link libc and your sense of adventure.
+- **One process for all requests.** No per-request process spawning, no container-in-container. The artisan only shows up when you call him.
 - **p99 latency is exactly as long as parsing a buffer.** The buffer is 64 KB. You can do the math; Fortran certainly can.
 
 Run your own comparison — it's two endpoints and a `make`. Results vary by machine, compiler, and by how many matrices you add to the route.
@@ -321,9 +425,16 @@ Laravel Fortran is currently in **early development**. Our AI agents are working
 | Expressive routing (`Route%get`) | ✅ Shipped            |
 | POST / PUT / DELETE routes       | ✅ Shipped            |
 | Query strings & request bodies   | ✅ Shipped            |
+| Dynamic route parameters (`{id}`) | ✅ Shipped            |
+| Middleware pipeline (global + per-route) | ✅ Shipped, it's an onion |
+| Logger middleware                | ✅ Shipped, prints on the way out |
+| Rate limiter (matrix-norm load score) | ✅ Shipped, 429 with receipts |
+| Eloquent ORM (flat-file driver)  | ✅ Shipped, `recl=214` |
+| Eloquent ORM (LAPACK driver)     | 🤖 Agent assigned      |
+| Artisan console                  | ✅ Shipped, one binary |
+| `make:controller` scaffolding    | ✅ Shipped            |
 | `/api/eigen` compute route       | ✅ Shipped, column-major |
 | Termux (aarch64 Android) builds  | ✅ Shipped            |
-| Eloquent ORM (LAPACK driver)     | 🤖 Agent assigned      |
 | Blade templating (format statements) | 🤖 Agent assigned  |
 | Queues (via `execute_command_line`) | ✅ The standard intrinsic exists. We are scared of it too. |
 | Livewire for 3270 terminals      | ⏳ Blocked upstream on the COBOL port |
@@ -341,7 +452,7 @@ Laravel Fortran is designed to be written by AI agents from day one. For the bes
 1. Describe what you want in plain language.
 2. Let your agent generate the module, the interfaces, and the `CONTAINS` section.
 3. Commit with confidence.
-4. Do read the diff. It is only 861 lines total, and two of them are a badge table.
+4. Do read the diff. It is only ~1,750 lines total across 13 files, and two of them are a badge table.
 
 ## Philosophy
 

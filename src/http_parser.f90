@@ -4,7 +4,7 @@ module http_parser
     implicit none
     private
 
-    public :: parse_request, to_upper, header_lookup
+    public :: parse_request, to_upper, header_lookup, json_string_value
 
 contains
 
@@ -40,7 +40,7 @@ contains
         if (qpos > 0) then
             if (qpos - 1 > LF_MAX_PATH .or. tlen - qpos > LF_MAX_QUERY) return
             req%path = target(1:qpos - 1)
-            req%query = target(qpos + 1:tlen)
+            req%query_string = target(qpos + 1:tlen)
         else
             if (tlen > LF_MAX_PATH) return
             req%path = target(1:tlen)
@@ -125,6 +125,32 @@ contains
             end if
         end do
     end function header_lookup
+
+    subroutine json_string_value(raw, key, value, found)
+        character(len=*), intent(in) :: raw
+        character(len=*), intent(in) :: key
+        character(len=LF_MAX_HEADER), intent(out) :: value
+        logical, intent(out) :: found
+
+        integer :: kpos, cpos, vstart, vend
+
+        value = ''
+        found = .false.
+        kpos = index(raw, '"' // trim(key) // '"')
+        if (kpos <= 0) return
+        cpos = index(raw(kpos:), ':')
+        if (cpos <= 1) return
+        cpos = kpos + cpos - 1
+        vstart = index(raw(cpos:), '"')
+        if (vstart <= 0) return
+        vstart = cpos + vstart
+        vend = index(raw(vstart:), '"')
+        if (vend <= 1) return
+        vend = vstart + vend - 2
+        if (vend - vstart + 1 > LF_MAX_HEADER) return
+        value = raw(vstart:vend)
+        found = .true.
+    end subroutine json_string_value
 
     pure function to_upper(text) result(upper)
         character(len=*), intent(in) :: text

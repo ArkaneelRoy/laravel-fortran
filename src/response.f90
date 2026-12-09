@@ -16,11 +16,13 @@ contains
         res%body = body
     end function res_text
 
-    function res_json(body) result(res)
+    function res_json(body, status) result(res)
         character(len=*), intent(in) :: body
+        integer, intent(in), optional :: status
         type(response) :: res
 
         res%status = 200
+        if (present(status)) res%status = status
         res%content_type = 'application/json'
         res%body = body
     end function res_json
@@ -63,6 +65,8 @@ contains
             reason = 'Not Found'
         case (405)
             reason = 'Method Not Allowed'
+        case (429)
+            reason = 'Too Many Requests'
         case (500)
             reason = 'Internal Server Error'
         case default
