@@ -260,6 +260,14 @@ To stop the server, press `Ctrl+C`. The process has no state, no connections poo
 > `pkg upgrade flang`, newer revisions pull it in automatically). Yes, this is
 > the closest thing to a dependency this framework has, and it is the OS's
 > fault, not ours.
+>
+> If the package is not available in your Termux repo, an empty stub archive
+> also works — `llvm-ar rcs $PREFIX/lib/libandroid-complex-math.a` — because
+> the driver just wants the file to exist and this framework never touches
+> `COMPLEX` types, so the archive stays symbol-free. Caveat: the stub is only
+> valid for programs that use no complex math; if you add a `COMPLEX`
+> variable somewhere, remove the stub and install the real package, or your
+> link will fail with undefined symbols.
 
 ### How it works
 
