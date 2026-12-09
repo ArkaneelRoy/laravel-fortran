@@ -1,16 +1,23 @@
 /*
- * net_shim.c - thin POSIX socket shim for Laravel Fortran.
+ * lf_core.c - minimal POSIX runtime for Laravel Fortran.
  *
- * Hides sockaddr_in layout, htons endianness and struct padding
- * differences between Bionic (Termux/Android) and glibc behind five
- * plain C functions that are trivial to call from Fortran via bind(C).
+ * Self-contained bind(C) surface for networking and filesystem
+ * primitives. No shell is ever spawned: directory creation uses
+ * mkdir(2), file removal uses unlink(2).
  */
 
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 #include <stdint.h>
 #include <string.h>
+#include <errno.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 int lf_listen(int port)
 {
@@ -32,7 +39,7 @@ int lf_listen(int port)
         close(fd);
         return -1;
     }
-    if (listen(fd, 16) < 0) {
+    if (listen(fd, 64) < 0) {
         close(fd);
         return -1;
     }
@@ -58,7 +65,7 @@ long lf_send(int fd, const char *buf, long len)
     ssize_t n;
 
     while (total < len) {
-        n = send(fd, buf + total, (size_t)(len - total), 0);
+        n = send(fd, buf + total, (size_t)(len - total), MSG_NOSIGNAL);
         if (n <= 0)
             return -1;
         total += (long)n;
@@ -69,4 +76,38 @@ long lf_send(int fd, const char *buf, long len)
 void lf_close(int fd)
 {
     close(fd);
+}
+
+int lf_mkdir_p(const char *path)
+{
+    char copy[4096];
+    size_t i, len;
+
+    if (path == NULL || path[0] == '\0')
+        return -1;
+
+    len = strlen(path);
+    if (len >= sizeof(copy))
+        return -1;
+    memcpy(copy, path, len + 1);
+
+    for (i = 1; i <= len; i++) {
+        if (copy[i] == '/' || copy[i] == '\0') {
+            char saved = copy[i];
+            copy[i] = '\0';
+            if (mkdir(copy, 0755) != 0 && errno != EEXIST)
+                return -1;
+            copy[i] = saved;
+        }
+    }
+    return 0;
+}
+
+int lf_unlink(const char *path)
+{
+    if (path == NULL || path[0] == '\0')
+        return -1;
+    if (unlink(path) != 0 && errno != ENOENT)
+        return -1;
+    return 0;
 }

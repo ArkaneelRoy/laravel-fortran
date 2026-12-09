@@ -19,7 +19,6 @@ contains
         call Route%get('/api/users/{id}', users_show_handler, 'USER-CONTROLLER@SHOW')
         call Route%post('/api/users', users_store_handler, 'USER-CONTROLLER@STORE')
         call Route%get('/api/eigen', eigen_handler, 'EIGEN-HANDLER')
-        call Route%middleware(rate_limit_middleware, 'RATE-LIMIT')
         call use_middleware(logger_middleware, 'LOGGER')
         call use_middleware(rate_limit_middleware, 'RATE-LIMIT')
     end subroutine register_routes
@@ -72,8 +71,8 @@ contains
         type(response), intent(out) :: res
 
         character(len=256) :: name, email
-        character(len=16) :: id_text
-        logical :: got_name, got_email
+        character(len=USER_JSON_REC_MAX) :: created_json
+        logical :: got_name, got_email, created_ok
         integer :: new_id
 
         call json_field(req%body, 'name', name, got_name)
@@ -88,9 +87,12 @@ contains
             res = res_json('{"error":"could not create user"}', 500)
             return
         end if
-        write(id_text, '(I0)') new_id
-        res = res_json('{"id":' // trim(id_text) // ',"name":"' // &
-                       trim(name) // '","email":"' // trim(email) // '"}', 201)
+        call User_find(new_id, created_json, created_ok)
+        if (.not. created_ok) then
+            res = res_json('{"error":"could not create user"}', 500)
+            return
+        end if
+        res = res_json(trim(created_json), 201)
     end subroutine users_store_handler
 
     subroutine json_field(body, key, value, found)
@@ -118,7 +120,6 @@ contains
 
         real(real64) :: matrix(3, 3), vector(3), y_vec(3)
         character(len=512) :: json
-        character(len=16) :: number
         integer :: i, j
 
         matrix = reshape([1.0_real64, 4.0_real64, 7.0_real64, &
@@ -136,11 +137,21 @@ contains
                '"vector":[0.5,1.5,2.5],"result":['
         do i = 1, 3
             if (i > 1) json = trim(json) // ','
-            write(number, '(F0.1)') y_vec(i)
-            json = trim(json) // trim(adjustl(number))
+            json = trim(json) // trim(format_json_real(y_vec(i)))
         end do
         json = trim(json) // ']}'
 
         res = res_json(trim(json))
     end subroutine eigen_handler
+
+    function format_json_real(val) result(text)
+        use, intrinsic :: iso_fortran_env, only: real64
+        real(real64), intent(in) :: val
+        character(len=32) :: text
+
+        write(text, '(F0.1)') val
+        text = adjustl(text)
+        if (text(1:1) == '.') text = '0' // text(1:len_trim(text))
+        if (text(1:2) == '-.') text = '-0' // text(2:len_trim(text))
+    end function format_json_real
 end module app_routes

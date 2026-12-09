@@ -1,5 +1,10 @@
 # Laravel Fortran - zero-dependency HTTP framework build.
 #
+# Compiles src/lf_core.c + all framework Fortran modules into the
+# self-contained static archive build/liblaravelfortran.a, then links both
+# binaries (build/laravel-fortran, build/artisan) against it. Scaffolded
+# controllers in app/controllers/*.f90 are picked up automatically.
+#
 # Default toolchain targets LLVM flang-new + clang (e.g. Termux/Android).
 # Override for GNU: make FC=gfortran CC=gcc
 #
@@ -25,15 +30,21 @@ CFLAGS := -O2
 endif
 
 BUILD := build
+LIB := $(BUILD)/liblaravelfortran.a
 
-C_OBJS := $(BUILD)/net_shim.o
+C_OBJS := $(BUILD)/lf_core.o
 F_OBJS := $(BUILD)/c_sockets.o $(BUILD)/http_types.o $(BUILD)/http_parser.o \
           $(BUILD)/middleware.o $(BUILD)/router.o $(BUILD)/response.o \
           $(BUILD)/eloquent.o $(BUILD)/laravel_fortran.o
 FRAMEWORK := $(C_OBJS) $(F_OBJS)
 
-SERVER_OBJS := $(BUILD)/routes.o $(BUILD)/main.o
-ARTISAN_OBJS := $(BUILD)/routes.o $(BUILD)/artisan.o
+# Controllers scaffolded by ./artisan make:controller compile automatically.
+CONTROLLER_SRCS := $(wildcard app/controllers/*.f90)
+CONTROLLER_OBJS := $(patsubst app/controllers/%.f90,$(BUILD)/controllers/%.o, \
+                    $(CONTROLLER_SRCS))
+
+SERVER_OBJS := $(BUILD)/routes.o $(CONTROLLER_OBJS) $(BUILD)/main.o
+ARTISAN_OBJS := $(BUILD)/routes.o $(CONTROLLER_OBJS) $(BUILD)/artisan.o
 
 # gfortran uses -J, flang-new understands both; -J is accepted by both.
 MODFLAG := -J $(BUILD)
@@ -54,26 +65,35 @@ $(BUILD)/%.o: src/%.f90 | $(BUILD)
 $(BUILD)/%.o: app/%.f90 | $(BUILD)
 	$(FC) $(FFLAGS) $(MODFLAG) -c $< -o $@
 
-$(BUILD)/laravel-fortran: $(FRAMEWORK) $(SERVER_OBJS)
-	$(FC) $(FFLAGS) -o $@ $^
+$(BUILD)/controllers/%.o: app/controllers/%.f90 | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(FC) $(FFLAGS) $(MODFLAG) -c $< -o $@
 
-$(BUILD)/artisan: $(FRAMEWORK) $(ARTISAN_OBJS)
-	$(FC) $(FFLAGS) -o $@ $^
+$(LIB): $(FRAMEWORK)
+	ar rcs $@ $^
+
+$(BUILD)/laravel-fortran: $(SERVER_OBJS) $(LIB)
+	$(FC) $(FFLAGS) -o $@ $(SERVER_OBJS) $(LIB)
+
+$(BUILD)/artisan: $(ARTISAN_OBJS) $(LIB)
+	$(FC) $(FFLAGS) -o $@ $(ARTISAN_OBJS) $(LIB)
 
 # Explicit .mod dependency order:
-# net_shim.o -> c_sockets.o -> http_types.o -> http_parser.o -> middleware.o
+# lf_core.o -> c_sockets.o -> http_types.o -> http_parser.o -> middleware.o
 # -> router.o -> response.o -> eloquent.o -> laravel_fortran.o
-# -> routes.o -> main.o / artisan.o
+# -> routes.o -> main.o / artisan.o / controllers/*.o
 $(BUILD)/http_parser.o: $(BUILD)/http_types.o
 $(BUILD)/middleware.o: $(BUILD)/http_types.o
 $(BUILD)/router.o: $(BUILD)/http_types.o $(BUILD)/middleware.o
 $(BUILD)/response.o: $(BUILD)/http_types.o
+$(BUILD)/eloquent.o: $(BUILD)/c_sockets.o
 $(BUILD)/laravel_fortran.o: $(BUILD)/c_sockets.o $(BUILD)/http_types.o \
                            $(BUILD)/http_parser.o $(BUILD)/middleware.o \
                            $(BUILD)/router.o $(BUILD)/response.o
 $(BUILD)/routes.o: $(BUILD)/laravel_fortran.o $(BUILD)/eloquent.o
 $(BUILD)/main.o: $(BUILD)/routes.o
 $(BUILD)/artisan.o: $(BUILD)/routes.o
+$(CONTROLLER_OBJS): $(BUILD)/laravel_fortran.o $(BUILD)/eloquent.o
 
 run: $(BUILD)/artisan
 	./$(BUILD)/artisan serve 8080

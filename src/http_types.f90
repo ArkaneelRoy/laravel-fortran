@@ -39,6 +39,7 @@ module http_types
         integer :: status = 200
         character(len=64) :: content_type = 'text/plain; charset=utf-8'
         character(len=LF_MAX_BODY) :: body = ''
+        integer :: body_len = 0
     end type response
 
 contains

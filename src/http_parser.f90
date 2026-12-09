@@ -132,24 +132,63 @@ contains
         character(len=LF_MAX_HEADER), intent(out) :: value
         logical, intent(out) :: found
 
-        integer :: kpos, cpos, vstart, vend
+        integer :: scan_from, hit, colon, vstart, vend, i, bs, used
+        character(len=1) :: ch
 
         value = ''
         found = .false.
-        kpos = index(raw, '"' // trim(key) // '"')
-        if (kpos <= 0) return
-        cpos = index(raw(kpos:), ':')
-        if (cpos <= 1) return
-        cpos = kpos + cpos - 1
-        vstart = index(raw(cpos:), '"')
-        if (vstart <= 0) return
-        vstart = cpos + vstart
-        vend = index(raw(vstart:), '"')
-        if (vend <= 1) return
-        vend = vstart + vend - 2
-        if (vend - vstart + 1 > LF_MAX_HEADER) return
-        value = raw(vstart:vend)
-        found = .true.
+        scan_from = 1
+
+        do
+            hit = index(raw(scan_from:), '"' // trim(key) // '"')
+            if (hit == 0) return
+            hit = scan_from + hit - 1
+            colon = hit + len_trim(key) + 2
+            do while (colon <= len(raw) .and. raw(colon:colon) == ' ')
+                colon = colon + 1
+            end do
+            if (colon > len(raw) .or. raw(colon:colon) /= ':') then
+                scan_from = hit + 1
+                cycle
+            end if
+            colon = colon + 1
+            do while (colon <= len(raw) .and. raw(colon:colon) == ' ')
+                colon = colon + 1
+            end do
+            if (colon > len(raw) .or. raw(colon:colon) /= '"') return
+            vstart = colon + 1
+            vend = 0
+            bs = 0
+            do i = vstart, len(raw)
+                ch = raw(i:i)
+                if (ch == '\') then
+                    bs = bs + 1
+                else if (ch == '"' .and. mod(bs, 2) == 0) then
+                    vend = i - 1
+                    exit
+                else
+                    bs = 0
+                end if
+            end do
+            if (vend == 0) return
+            if (vend - vstart + 1 > LF_MAX_HEADER) return
+            used = 0
+            i = vstart
+            do while (i <= vend)
+                ch = raw(i:i)
+                if (ch == '\' .and. i < vend) then
+                    if (raw(i + 1:i + 1) == '"' .or. raw(i + 1:i + 1) == '\') then
+                        i = i + 1
+                        ch = raw(i:i)
+                    end if
+                end if
+                used = used + 1
+                value(used:used) = ch
+                i = i + 1
+            end do
+            found = .true.
+            return
+        end do
     end subroutine json_string_value
 
     pure function to_upper(text) result(upper)

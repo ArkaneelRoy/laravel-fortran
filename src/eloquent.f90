@@ -1,4 +1,7 @@
 module eloquent
+    use, intrinsic :: iso_c_binding, only: c_int, c_char, c_null_char
+    use, intrinsic :: iso_fortran_env, only: int64
+    use c_sockets, only: lf_mkdir_p, lf_unlink
     implicit none
     private
 
@@ -136,8 +139,14 @@ contains
         integer :: seeded, unit
         logical :: ok_open
 
-        call execute_command_line('mkdir -p storage')
-        call execute_command_line('rm -f ' // USER_DB_FILE)
+        if (lf_mkdir_p('storage' // c_null_char) /= 0) then
+            seeded = 0
+            return
+        end if
+        if (lf_unlink(trim(USER_DB_FILE) // c_null_char) /= 0) then
+            seeded = 0
+            return
+        end if
         call db_open(unit, .true., ok_open)
         if (.not. ok_open) then
             seeded = 0
@@ -180,7 +189,7 @@ contains
             return
         end if
         if (.not. create) return
-        call execute_command_line('mkdir -p storage')
+        if (lf_mkdir_p('storage' // c_null_char) /= 0) return
         open(newunit=unit, file=USER_DB_FILE, access='direct', &
              form='unformatted', recl=USER_RECL, status='new', iostat=ios)
         if (ios /= 0) then
@@ -194,17 +203,12 @@ contains
         integer, intent(in) :: unit
         integer :: total
 
-        integer :: i, user_id, active, ios
-        character(len=USER_NAME_LEN) :: name
-        character(len=USER_EMAIL_LEN) :: email
-        character(len=USER_TIME_LEN) :: created_at
+        integer(int64) :: file_bytes
 
         total = 0
-        do i = 1, huge(total) - 1
-            read(unit, rec=i, iostat=ios) user_id, active, name, email, created_at
-            if (ios /= 0) exit
-            total = i
-        end do
+        inquire(unit=unit, size=file_bytes)
+        if (file_bytes <= 0_int64) return
+        total = int(file_bytes / int(USER_RECL, int64))
     end function record_count
 
     subroutine read_record(unit, rec_no, user_id, active, name, email, &

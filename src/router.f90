@@ -85,14 +85,22 @@ contains
         procedure(middleware_fn) :: fn
         character(len=*), intent(in), optional :: name
 
-        type(mw_node), pointer :: node
+        type(mw_node), pointer :: node, cur
 
         if (last_registered < 1 .or. last_registered > self%count) return
         allocate(node)
         node%fn => fn
         if (present(name)) node%name = name
-        node%next => self%entries(last_registered)%middlewares
-        self%entries(last_registered)%middlewares => node
+        node%next => null()
+        if (associated(self%entries(last_registered)%middlewares)) then
+            cur => self%entries(last_registered)%middlewares
+            do while (associated(cur%next))
+                cur => cur%next
+            end do
+            cur%next => node
+        else
+            self%entries(last_registered)%middlewares => node
+        end if
     end subroutine route_middleware
 
     subroutine add_route(self, method, path, handler, name)

@@ -4,6 +4,8 @@ program artisan
     use router, only: router_count, router_info
     use eloquent, only: User_seed
     use http_parser, only: to_upper
+    use c_sockets, only: lf_mkdir_p
+    use, intrinsic :: iso_c_binding, only: c_null_char
     implicit none
 
     character(len=64) :: command, arg
@@ -121,7 +123,10 @@ contains
             stop 1
         end if
 
-        call execute_command_line('mkdir -p app/controllers')
+        if (lf_mkdir_p('app/controllers' // c_null_char) /= 0) then
+            print '(a)', '  make:controller: cannot create app/controllers'
+            stop 1
+        end if
         filename = 'app/controllers/' // trim(lname) // '_controller.f90'
         open(newunit=unit, file=filename, status='replace', action='write', &
              iostat=ios)

@@ -603,8 +603,8 @@ we believe in you, and more importantly it is physically possible.
 
 ```
 src/
-  net_shim.c          C: sockets only (bind/listen/accept/recv/send/close)
-  c_sockets.f90       iso_c_binding interfaces to net_shim
+  lf_core.c           C: 7 POSIX primitives (sockets + mkdir_p/unlink, no shell)
+  c_sockets.f90       iso_c_binding interfaces to all lf_* primitives
   http_types.f90      request/response types + req%param / req%query
   http_parser.f90     raw HTTP buffer -> request type, JSON field extractor
   middleware.f90      pipeline machinery + logger + rate limiter
@@ -612,6 +612,8 @@ src/
   response.f90        res_text / res_json / res_html / res_not_found / to_http
   eloquent.f90        User_* flat-file ORM
   laravel_fortran.f90 facade: re-exports everything + serve(port) accept loop
+
+Everything compiles into build/liblaravelfortran.a; both binaries link against it.
 app/
   routes.f90          YOUR route table and handlers
   main.f90            thin entry point (17 lines)
@@ -766,7 +768,7 @@ fixes itself every time.
 | A new route/handler                     | Either — it's 20 lines |
 | A new ORM model (copy the record pattern) | Agent, with the checklist |
 | A new middleware                        | Agent, then human review of the short-circuit logic |
-| Parser or socket changes (`src/http_parser.f90`, `src/net_shim.c`) | **Human.** This is the heart-lung machine. |
+| Parser or socket changes (`src/http_parser.f90`, `src/lf_core.c`) | **Human.** This is the heart-lung machine. |
 | Makefile dependency surgery             | Human, or an agent that has read 10.2 rule 5 |
 
 ---

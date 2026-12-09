@@ -14,6 +14,7 @@ contains
         res%status = 200
         res%content_type = 'text/plain; charset=utf-8'
         res%body = body
+        res%body_len = min(len_trim(body), LF_MAX_BODY)
     end function res_text
 
     function res_json(body, status) result(res)
@@ -25,6 +26,7 @@ contains
         if (present(status)) res%status = status
         res%content_type = 'application/json'
         res%body = body
+        res%body_len = min(len_trim(body), LF_MAX_BODY)
     end function res_json
 
     function res_html(body) result(res)
@@ -34,6 +36,7 @@ contains
         res%status = 200
         res%content_type = 'text/html; charset=utf-8'
         res%body = body
+        res%body_len = min(len_trim(body), LF_MAX_BODY)
     end function res_html
 
     function res_not_found() result(res)
@@ -42,6 +45,7 @@ contains
         res%status = 404
         res%content_type = 'application/json'
         res%body = '{"error":"not found"}'
+        res%body_len = min(len_trim(res%body), LF_MAX_BODY)
     end function res_not_found
 
     function status_reason(status) result(reason)
@@ -81,15 +85,22 @@ contains
 
         character(len=16) :: status_text, body_len_text
         character(len=256) :: header
+        integer :: nbody
+
+        if (res%body_len > 0) then
+            nbody = res%body_len
+        else
+            nbody = len_trim(res%body)
+        end if
 
         write(status_text, '(I0)') res%status
-        write(body_len_text, '(I0)') len_trim(res%body)
+        write(body_len_text, '(I0)') nbody
 
         header = 'HTTP/1.1 ' // trim(status_text) // ' ' // status_reason(res%status) // LF_CRLF // &
                  'Content-Type: ' // trim(res%content_type) // LF_CRLF // &
                  'Content-Length: ' // trim(body_len_text) // LF_CRLF // &
                  'Connection: close' // LF_CRLF // LF_CRLF
-        length = len_trim(header) + len_trim(res%body)
-        buffer = header(1:len_trim(header)) // res%body(1:len_trim(res%body))
+        length = len_trim(header) + nbody
+        buffer = header(1:len_trim(header)) // res%body(1:nbody)
     end subroutine to_http
 end module http_response

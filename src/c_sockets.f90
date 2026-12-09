@@ -4,6 +4,7 @@ module c_sockets
     private
 
     public :: lf_listen, lf_accept, lf_recv, lf_send, lf_close
+    public :: lf_mkdir_p, lf_unlink
 
     interface
         function lf_listen(port) bind(C, name="lf_listen") result(sock)
@@ -43,5 +44,19 @@ module c_sockets
             implicit none
             integer(c_int), value, intent(in) :: sock
         end subroutine lf_close
+
+        function lf_mkdir_p(path) bind(C, name="lf_mkdir_p") result(rc)
+            import :: c_int, c_char
+            implicit none
+            character(kind=c_char), intent(in) :: path(*)
+            integer(c_int) :: rc
+        end function lf_mkdir_p
+
+        function lf_unlink(path) bind(C, name="lf_unlink") result(rc)
+            import :: c_int, c_char
+            implicit none
+            character(kind=c_char), intent(in) :: path(*)
+            integer(c_int) :: rc
+        end function lf_unlink
     end interface
 end module c_sockets
