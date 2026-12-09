@@ -248,8 +248,18 @@ To stop the server, press `Ctrl+C`. The process has no state, no connections poo
 > [!TIP]
 > If `make` complains about a missing compiler, it has already tried the whole
 > ladder for you: `flang-new` → `gfortran`, and `clang` → `gcc`. Install one of
-> them (`pkg install flang` on Termux, `apt install gfortran` on Debian/Ubuntu)
-> or pin the toolchain explicitly: `make FC=gfortran CC=gcc`.
+> them (`pkg install flang clang make libandroid-complex-math-static` on Termux,
+> `apt install gfortran` on Debian/Ubuntu) or pin the toolchain explicitly:
+> `make FC=gfortran CC=gcc`.
+
+> [!NOTE]
+> **Termux link error** `ld.lld: error: unable to find library
+> -l:libandroid-complex-math.a`: flang's driver always links Bionic's complex
+> math helpers on Android, and the static archive lives in its own package.
+> Fix: `pkg update && pkg install libandroid-complex-math-static` (or
+> `pkg upgrade flang`, newer revisions pull it in automatically). Yes, this is
+> the closest thing to a dependency this framework has, and it is the OS's
+> fault, not ours.
 
 ### How it works
 
